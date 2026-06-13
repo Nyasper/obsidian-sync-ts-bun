@@ -1,5 +1,5 @@
 import { test, expect, describe, beforeAll, afterAll } from "bun:test";
-import { SyncDatabase } from "./db";
+import { SyncDatabase } from "../src/db";
 import fs from "fs/promises";
 import path from "path";
 

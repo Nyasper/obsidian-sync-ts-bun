@@ -58,22 +58,27 @@ If a file has changed both locally and remotely since the last synchronization:
 
 The CLI uses the Google OAuth2 Desktop Application Flow:
 1. The user downloads a `credentials.json` file from Google Cloud Console.
-2. The user runs `bun run src/index.ts auth login --credentials <path>`.
-3. The CLI starts a temporary local HTTP server (defaulting to port `3000`) and opens the OAuth consent screen in the user's browser.
-4. After consent, Google redirects to `http://localhost:3000/oauth2callback` with an authorization code.
-5. The CLI exchanges the authorization code for access and refresh tokens, shuts down the local server, and saves the tokens to `~/.config/obsidian-gdrive-sync/tokens.json`.
-6. Subsequent sync runs use the saved refresh token to obtain a fresh access token automatically.
+2. The user configures `credentialsPath` in `config.json` (or defaults to `./credentials.json`).
+3. The user runs `bun run src/index.ts login`.
+4. The CLI starts a temporary local HTTP server (defaulting to port `3000`) and opens the OAuth consent screen in the user's browser.
+5. After consent, Google redirects to `http://localhost:3000/oauth2callback` with an authorization code.
+6. The CLI exchanges the authorization code for access and refresh tokens, shuts down the local server, and saves the tokens to the path configured in `config.json` (defaults to `./tokens.json`).
+7. Subsequent sync runs use the saved refresh token to obtain a fresh access token automatically.
 
 ---
 
 ## 4. CLI Interface & Commands
 
-Implemented using `commander`, `picocolors`, `ora` (spinners), and `cli-progress` (upload/download progress bars).
+Implemented using `commander`, `picocolors`, `ora` (spinners), and `cli-progress` (upload/download progress bars). Configuration is driven by `./config.json` in the project root.
 
-- `auth login --credentials <path>`: Authenticates the CLI tool with Google Drive.
-- `config set --vault <localPath> [--drive-folder <folderName>]`: Configures the active vault path and destination folder on Google Drive.
-- `status`: Displays pending changes (creations, updates, deletions) without performing them (dry-run).
-- `sync [--direction <bidirectional|upload-only|download-only>]`: Synchronizes files between the local vault and Google Drive.
+- `login [credentials-path]`: Authenticates the CLI tool with Google Drive. Reads credentials from `config.json` by default.
+- `status [vault-name]`: Displays pending changes (creations, updates, deletions) without performing them (dry-run) for all vaults or a specific vault.
+- `sync [vault-name]`: Synchronizes files between local vaults and Google Drive for all vaults or a specific vault.
+- Running the root CLI command with no subcommands (e.g. `bun run cli`) automatically triggers a bidirectional synchronization of all vaults. Global options include:
+  - `-d, --direction <type>`: `bidirectional`, `upload-only`, or `download-only`.
+  - `-s, --strategy <type>`: `keep-both`, `local-wins`, or `remote-wins`.
+  - `--dry-run`: Runs a simulation (same as the `status` command).
+
 
 ---
 

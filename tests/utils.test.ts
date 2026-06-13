@@ -1,5 +1,5 @@
 import { test, expect, describe } from "bun:test";
-import { shouldIgnore, normalizePath, getRelativePath, getAbsolutePath } from "./utils";
+import { shouldIgnore, normalizePath, getRelativePath, getAbsolutePath } from "../src/utils";
 
 describe("Utils - Ignore patterns", () => {
   test("should ignore default patterns", () => {

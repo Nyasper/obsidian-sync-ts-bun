@@ -4,14 +4,11 @@ import fs from "fs/promises";
 import path from "path";
 import http from "http";
 import { exec } from "child_process";
-import { getTokensPath, getConfigDir, ensureConfigDir } from "./config";
+import { getTokensPath, getCredentialsPath } from "./config";
 import picocolors from "picocolors";
 
 const REDIRECT_PORT = 3000;
 const REDIRECT_URI = `http://localhost:${REDIRECT_PORT}/oauth2callback`;
-
-// Scopes required for synchronization. We need full drive access to see files 
-// that might have been created by other devices/instances of this sync tool.
 const SCOPES = ["https://www.googleapis.com/auth/drive"];
 
 export interface CredentialsStructure {
@@ -28,17 +25,10 @@ export interface CredentialsStructure {
 }
 
 /**
- * Returns the path where credentials.json is cached.
+ * Creates an OAuth2 client using the configured credentials path.
  */
-function getCredentialsCachePath(): string {
-  return path.join(getConfigDir(), "credentials.json");
-}
-
-/**
- * Creates an OAuth2 client using cached credentials.
- */
-export async function createOAuth2Client(): Promise<OAuth2Client> {
-  const credentialsPath = getCredentialsCachePath();
+export async function createOAuth2Client(customCredPath?: string): Promise<OAuth2Client> {
+  const credentialsPath = customCredPath ? path.resolve(customCredPath) : await getCredentialsPath();
   
   try {
     const credData = await fs.readFile(credentialsPath, "utf-8");
@@ -56,18 +46,20 @@ export async function createOAuth2Client(): Promise<OAuth2Client> {
     );
   } catch (error) {
     throw new Error(
-      `Credentials not found or invalid. Please run 'auth login --credentials <path>' first. Error: ${(error as Error).message}`
+      `No se pudieron leer las credenciales. Asegúrate de que el archivo credentials.json existe en '${credentialsPath}'. Error: ${(error as Error).message}`
     );
   }
 }
 
 /**
- * Checks if the user is currently authenticated (tokens exist).
+ * Checks if the user is authenticated (both credentials and tokens files exist).
  */
 export async function isAuthenticated(): Promise<boolean> {
   try {
-    await fs.access(getCredentialsCachePath());
-    await fs.access(getTokensPath());
+    const credPath = await getCredentialsPath();
+    const tokPath = await getTokensPath();
+    await fs.access(credPath);
+    await fs.access(tokPath);
     return true;
   } catch {
     return false;
@@ -75,35 +67,28 @@ export async function isAuthenticated(): Promise<boolean> {
 }
 
 /**
- * Initiates the Google OAuth2 login flow by creating a local server,
- * launching the browser for user consent, and saving the tokens.
+ * Initiates the Google OAuth2 login flow.
  */
-export async function startLoginFlow(credentialsPath: string): Promise<void> {
-  await ensureConfigDir();
+export async function startLoginFlow(customCredPath?: string): Promise<void> {
+  const credentialsPath = customCredPath ? path.resolve(customCredPath) : await getCredentialsPath();
   
-  // 1. Read and validate credentials
-  let credContent: string;
+  // Validate credentials file
   try {
-    credContent = await fs.readFile(credentialsPath, "utf-8");
+    const credContent = await fs.readFile(credentialsPath, "utf-8");
     const parsed = JSON.parse(credContent) as CredentialsStructure;
     if (!parsed.installed && !parsed.web) {
-      throw new Error("Invalid format");
+      throw new Error("Invalid format. Expected 'installed' or 'web' root keys.");
     }
   } catch (error) {
-    throw new Error(`Failed to read/validate credentials file: ${(error as Error).message}`);
+    throw new Error(`Failed to read/validate credentials file at '${credentialsPath}': ${(error as Error).message}`);
   }
   
-  // Copy credentials to local config folder for permanent use
-  await fs.writeFile(getCredentialsCachePath(), credContent, "utf-8");
+  const oAuth2Client = await createOAuth2Client(credentialsPath);
   
-  // 2. Create OAuth client
-  const oAuth2Client = await createOAuth2Client();
-  
-  // 3. Generate auth URL
   const authUrl = oAuth2Client.generateAuthUrl({
-    access_type: "offline", // Crucial for getting a refresh_token
+    access_type: "offline",
     scope: SCOPES,
-    prompt: "consent"        // Ensures refresh_token is returned every time
+    prompt: "consent"
   });
   
   console.log(picocolors.cyan("\n========================================================"));
@@ -112,7 +97,6 @@ export async function startLoginFlow(credentialsPath: string): Promise<void> {
   console.log("Opening your browser to authenticate with Google Drive...");
   console.log(`If it doesn't open automatically, visit this URL:\n\n${picocolors.blue(authUrl)}\n`);
   
-  // 4. Start local HTTP server to receive the authorization code redirect
   return new Promise<void>((resolve, reject) => {
     const server = http.createServer(async (req, res) => {
       try {
@@ -139,14 +123,17 @@ export async function startLoginFlow(credentialsPath: string): Promise<void> {
             </html>
           `);
           
-          // Stop server
           server.close();
           
           // Exchange code for tokens
           const { tokens } = await oAuth2Client.getToken(code);
-          await fs.writeFile(getTokensPath(), JSON.stringify(tokens, null, 2), "utf-8");
+          const tokensPath = await getTokensPath();
           
-          console.log(picocolors.green("✔ Successfully authenticated! Tokens saved."));
+          // Ensure directory for tokens exists
+          await fs.mkdir(path.dirname(tokensPath), { recursive: true });
+          await fs.writeFile(tokensPath, JSON.stringify(tokens, null, 2), "utf-8");
+          
+          console.log(picocolors.green(`✔ Successfully authenticated! Tokens saved to '${tokensPath}'.`));
           resolve();
         } else {
           res.writeHead(404);
@@ -161,9 +148,7 @@ export async function startLoginFlow(credentialsPath: string): Promise<void> {
     });
     
     server.listen(REDIRECT_PORT, () => {
-      // 5. Open browser
       const startCmd = process.platform === "win32" ? "start" : process.platform === "darwin" ? "open" : "xdg-open";
-      // Wrap URL in quotes for safety in shells
       exec(`${startCmd} "${authUrl}"`, (err) => {
         if (err) {
           console.log(picocolors.yellow("Could not open browser automatically. Please copy the URL above."));
@@ -178,19 +163,19 @@ export async function startLoginFlow(credentialsPath: string): Promise<void> {
  */
 export async function getAuthenticatedDriveClient() {
   const oAuth2Client = await createOAuth2Client();
+  const tokensPath = await getTokensPath();
   
   try {
-    const tokenData = await fs.readFile(getTokensPath(), "utf-8");
+    const tokenData = await fs.readFile(tokensPath, "utf-8");
     const tokens = JSON.parse(tokenData);
     oAuth2Client.setCredentials(tokens);
     
-    // Set up auto-refresh listener to save updated tokens if they change
     oAuth2Client.on("tokens", async (newTokens) => {
       try {
-        const currentTokensData = await fs.readFile(getTokensPath(), "utf-8");
+        const currentTokensData = await fs.readFile(tokensPath, "utf-8");
         const currentTokens = JSON.parse(currentTokensData);
         const mergedTokens = { ...currentTokens, ...newTokens };
-        await fs.writeFile(getTokensPath(), JSON.stringify(mergedTokens, null, 2), "utf-8");
+        await fs.writeFile(tokensPath, JSON.stringify(mergedTokens, null, 2), "utf-8");
       } catch (e) {
         // Ignore token save errors
       }
@@ -198,6 +183,8 @@ export async function getAuthenticatedDriveClient() {
     
     return google.drive({ version: "v3", auth: oAuth2Client });
   } catch (error) {
-    throw new Error(`Failed to load Google Drive auth tokens: ${(error as Error).message}`);
+    throw new Error(
+      `Failed to load Google Drive auth tokens from '${tokensPath}': ${(error as Error).message}`
+    );
   }
 }

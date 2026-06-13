@@ -1,0 +1,11 @@
+{
+  "credentialsPath": "./credentials.json",
+  "tokensPath": "./tokens.json",
+  "vaultsParentDir": "",
+  "vaults": [
+    {
+      "localPath": "./my-vault",
+      "driveFolder": "Obsidian-MyVault"
+    }
+  ]
+}
